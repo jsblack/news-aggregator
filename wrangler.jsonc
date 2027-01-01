@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "daily-riff",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+
+  // One feed per minute keeps each run small enough for the free plan's 10 ms CPU limit.
+  "triggers": { "crons": ["* * * * *"] },
+
+  // No database_id: Wrangler creates the database on first deploy. Tables are created by the Worker.
+  "d1_databases": [{ "binding": "DB", "database_name": "daily-riff" }],
+
+  // The page is bundled into the Worker on purpose. Adding an "assets" block would make
+  // ctx.access undefined, and the Worker would then refuse every request.
+  "rules": [
+    { "type": "Text", "globs": ["**/ui/*.html", "**/ui/*.css", "**/ui/*.svg", "**/ui/*.client.txt"], "fallthrough": false },
+    { "type": "Data", "globs": ["**/*.woff2", "**/*.png"], "fallthrough": false }
+  ],
+
+  // Local development only: pretend Cloudflare Access has signed someone in.
+  "access": { "dev": { "aud": "local", "identity": { "email": "reader@example.com" } } }
+}
