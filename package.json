@@ -1,0 +1,18 @@
+{
+  "name": "news-aggregator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.3",
+    "@fontsource-variable/grenze-gotisch": "^6.0.2",
+    "@fontsource/atkinson-hyperlegible": "^6.0.1"
+  }
+}

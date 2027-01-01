@@ -1,0 +1,283 @@
+// Browser code. Named .txt so the Worker bundles it as text and serves it as /app.js.
+const $ = (selector) => document.querySelector(selector);
+const view = $('#view');
+const strap = $('#strap');
+const trail = $('#trail');
+const count = $('#count');
+
+const OFFLINE_IDEAS = [
+  'Go and play one riff, slowly, until it sounds good.',
+  'Draw the nearest mug. Ninety seconds, no rubber.',
+  'Step outside tonight and see if anything bright is moving overhead.',
+  'Tighten the screw you have been walking past.',
+  'Put on one whole album and do nothing else.',
+  'Work out whether this year is a prime number. No calculator.',
+  'Sketch a part you wish existed, then go and print it.',
+  'Ask someone in the house what they learnt today.',
+];
+const LONG_VISIT = 10 * 60; // seconds of looking, per day
+
+let topics = {};
+let edition = null;
+let visit = 0; // goes up on every navigation so a slow reply cannot draw over a newer screen
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name in node) node[name] = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...children.filter((c) => c != null));
+  return node;
+}
+
+function art(id, className) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#' + id);
+  svg.setAttribute('aria-hidden', 'true');
+  if (className) svg.setAttribute('class', className);
+  svg.append(use);
+  return svg;
+}
+
+let toastTimer;
+function toast(message, ms = 2400) {
+  $('#toast').textContent = message;
+  $('#toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('on'), ms);
+}
+
+async function call(path, body) {
+  const post = body !== undefined;
+  const response = await fetch(path, {
+    method: post ? 'POST' : 'GET',
+    headers: post ? { 'content-type': 'application/json', 'x-riff': '1' } : {},
+    body: post ? JSON.stringify(body) : undefined,
+    redirect: 'manual',
+    keepalive: post,
+  });
+  if (response.type === 'opaqueredirect' || response.status === 401) throw new Error('signed-out');
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function ago(time) {
+  const minutes = Math.round((Date.now() - time) / 60000);
+  if (minutes < 60) return minutes < 2 ? 'just now' : `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+async function share(story) {
+  try {
+    if (navigator.share) await navigator.share({ title: story.title, url: story.url });
+    else {
+      await navigator.clipboard.writeText(story.url);
+      toast('Link copied');
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') toast('Sharing did not work');
+  }
+}
+
+async function toggleSaved(story, button) {
+  const next = !story.saved;
+  const show = () => {
+    button.setAttribute('aria-pressed', String(Boolean(story.saved)));
+  };
+  button.disabled = true;
+  story.saved = next;
+  show();
+  try {
+    await call('/api/save', { id: story.id, saved: next });
+    toast(next ? 'Saved for later' : 'Removed from Saved');
+  } catch {
+    story.saved = !next;
+    show();
+    toast('Could not save that. Try again.');
+  }
+  button.disabled = false;
+}
+
+function storyNode(story) {
+  const topic = topics[story.topic];
+  const save = el('button', { type: 'button', 'aria-label': `Save: ${story.title}`, 'aria-pressed': String(Boolean(story.saved)) }, art('bookmark'));
+  save.addEventListener('click', () => toggleSaved(story, save));
+  const send = el('button', { type: 'button', 'aria-label': `Share: ${story.title}` }, art('share'));
+  send.addEventListener('click', () => share(story));
+
+  const link = el('a', { className: 'read', href: story.url, target: '_blank', rel: 'noopener noreferrer' },
+    el('span', { className: 'topic' }, topic?.name ?? story.topic),
+    el('h2', {}, story.title),
+    story.summary ? el('p', { className: 'summary' }, story.summary) : null);
+  const node = el('article', { className: story.opened ? 'story opened' : 'story' },
+    art('squiggle', 'rule'), link,
+    el('div', { className: 'foot' }, el('span', { className: 'meta' }, `${story.source}, ${ago(story.published)}`), save, send));
+  node.style.setProperty('--topic', topic?.colour ?? 'var(--soft)');
+  link.addEventListener('click', () => {
+    if (story.opened) return;
+    story.opened = 1;
+    node.classList.add('opened');
+    call('/api/open', { id: story.id }).catch(() => {});
+  });
+  return node;
+}
+
+function panel(title, ...children) {
+  return el('section', { className: 'panel' }, art('snail'), el('h2', {}, title), ...children);
+}
+
+function problem(error, retry) {
+  const out = error.message === 'signed-out';
+  const button = el('button', { type: 'button' }, out ? 'Sign in again' : 'Try again');
+  button.addEventListener('click', out ? () => location.reload() : retry);
+  trail.hidden = true;
+  count.textContent = '';
+  view.replaceChildren(panel(out ? 'You have been signed out' : 'The stories did not load',
+    el('p', {}, out ? 'Sign in and your edition will be waiting.' : 'Check your connection, then try again.'), button));
+}
+
+function ending() {
+  const total = edition.stories.length;
+  const idea = OFFLINE_IDEAS[Math.floor(Date.parse(edition.day) / 864e5) % OFFLINE_IDEAS.length];
+  if (edition.encoreUsed) {
+    return panel('That really is everything', el('p', { className: 'nudge' }, idea), el('p', {}, 'The next edition arrives at 4 am.'));
+  }
+  const more = el('button', { type: 'button' }, 'One encore, six more');
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    try {
+      const next = await call('/api/encore', {});
+      const added = next.stories.length - total;
+      edition = next;
+      drawEdition();
+      if (added > 0) view.querySelectorAll('.story .read')[total]?.focus({ preventScroll: true });
+      else toast('Nothing new left to play');
+    } catch {
+      more.disabled = false;
+      toast('The encore did not load. Try again.');
+    }
+  });
+  return panel('You are all caught up', el('p', { className: 'nudge' }, idea), el('p', {}, 'The next edition arrives at 4 am. You can have one encore before then.'), more);
+}
+
+function drawEdition() {
+  const date = new Date(edition.day + 'T00:00:00Z').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const total = edition.stories.length;
+  if (!total) {
+    strap.textContent = date;
+    view.replaceChildren(panel('No stories today', el('p', {}, 'None of the sources had anything new. Look again a little later.')));
+    return;
+  }
+  strap.textContent = `${date}. ${total} stories, then you are done.`;
+  view.replaceChildren(...edition.stories.map(storyNode), ending());
+  trail.hidden = false;
+  track();
+}
+
+// The snail moves along as stories go past the middle of the screen.
+function track() {
+  if (trail.hidden) return;
+  const stories = view.querySelectorAll('.story');
+  const line = innerHeight * 0.55;
+  const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 4;
+  let passed = 0;
+  for (const story of stories) if (atEnd || story.getBoundingClientRect().bottom < line) passed++;
+  trail.style.setProperty('--at', stories.length ? passed / stories.length : 0);
+  const left = stories.length - passed;
+  count.textContent = left ? `${left} to go` : 'All done';
+}
+let queued = false;
+addEventListener('scroll', () => {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; track(); });
+}, { passive: true });
+addEventListener('resize', track);
+
+async function showToday(mine) {
+  try {
+    let next = await call('/api/today');
+    if (mine !== visit) return;
+    topics = next.topics;
+    if (next.warming) {
+      const bar = el('progress', { max: next.warming.total, value: next.warming.done, 'aria-label': 'Sources checked' });
+      const note = el('p', {}, '');
+      strap.textContent = 'The first edition takes about a minute.';
+      view.replaceChildren(panel('Rounding up your stories', note, bar));
+      while (next.warming) {
+        bar.value = next.warming.done;
+        note.textContent = `${next.warming.done} of ${next.warming.total} sources checked`;
+        const { fetched } = await call('/api/warm', {});
+        if (mine !== visit) return;
+        // Nothing left to claim means another run is finishing the last source.
+        if (!fetched) await new Promise((resolve) => setTimeout(resolve, 2000));
+        next = await call('/api/today');
+        if (mine !== visit) return;
+      }
+    }
+    edition = next;
+    drawEdition();
+  } catch (error) {
+    if (mine === visit) problem(error, route);
+  }
+}
+
+async function showSaved(mine) {
+  try {
+    const data = await call('/api/saved');
+    if (mine !== visit) return;
+    topics = data.topics;
+    if (!data.stories.length) {
+      strap.textContent = 'Nothing saved yet.';
+      view.replaceChildren(panel('Your shelf is empty', el('p', {}, 'Tap the bookmark on a story and it will wait here, at snail’s pace.')));
+      return;
+    }
+    strap.textContent = data.stories.length === 1 ? '1 story you kept.' : `${data.stories.length} stories you kept.`;
+    view.replaceChildren(...data.stories.map(storyNode));
+  } catch (error) {
+    if (mine === visit) problem(error, route);
+  }
+}
+
+function route() {
+  const isSaved = location.hash === '#saved';
+  const mine = ++visit;
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.hash === (isSaved ? '#saved' : '#today')) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  trail.hidden = true;
+  count.textContent = '';
+  strap.textContent = '';
+  view.replaceChildren();
+  scrollTo(0, 0);
+  return isSaved ? showSaved(mine) : showToday(mine);
+}
+addEventListener('hashchange', route);
+
+// A home screen app can sit open for days. When it comes back after 4 am, load the new edition.
+const editionDay = () => new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && edition && edition.day !== editionDay() && location.hash !== '#saved') route();
+});
+
+// One gentle nudge a day after ten minutes of looking.
+setInterval(() => {
+  if (document.hidden) return;
+  try {
+    const day = editionDay();
+    const [savedDay, seconds] = (localStorage.getItem('looking') ?? '').split('|');
+    const total = (savedDay === day ? Number(seconds) : 0) + 5;
+    localStorage.setItem('looking', `${day}|${total}`);
+    if (total === LONG_VISIT) toast('That is ten minutes today. The stories will keep.', 7000);
+  } catch {
+    // Storage can be switched off. The app works without the nudge.
+  }
+}, 5000);
+
+route();
