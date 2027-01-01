@@ -97,7 +97,7 @@ export function parseFeed(xml, feed, now) {
 
     let title = plain(first('title'));
     const url = cleanUrl(findLink(block, isAtom) ?? '', feed.url);
-    if (!title || !url || feed.exclude?.test(title)) continue;
+    if (!title || !url || feed.exclude?.test(title) || (feed.include && !feed.include.test(title))) continue;
 
     let source = feed.source;
     let summary = '';

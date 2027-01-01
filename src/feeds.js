@@ -20,9 +20,13 @@ export const TOPICS = {
 };
 
 const SHOPPING = /\b(deals?|sale|% off|discount|coupon|best .* (to buy|for|of 20\d\d)|we tested|buying guide|black friday|prime day)\b/i;
+const PRODUCTS = new RegExp(`${SHOPPING.source}|\\b(reviews?|tested|testing|hands-on|free .* tool)\\b`, 'i');
+const GIVEAWAYS = /\b(giveaway|last chance|hours (left|remain)|win (both|two|a|this)|enter to win)\b/i;
 
 // route: pick a topic per story from its categories.
 // exclude: drop stories whose title matches.
+// include: keep only stories whose title matches.
+// everyHours: check less often than the usual half hour. Google refuses frequent requests.
 // google: a Google News search feed. Headlines only, and the real source is named per story.
 export const FEEDS = [
   { id: 'abc-justin', source: 'ABC News', topic: 'australia', url: 'https://www.abc.net.au/news/feed/10719976/rss.xml' },
@@ -40,25 +44,25 @@ export const FEEDS = [
 
   { id: 'davidson', source: 'Davidson Institute', topic: 'gifted', url: 'https://guiding.davidsongifted.org/feed' },
   { id: 'aaegt', source: 'AAEGT', topic: 'gifted', url: 'https://www.aaegt.net.au/feed/rss2' },
-  { id: 'gn-gifted', source: 'Google News', topic: 'gifted', google: true, url: 'https://news.google.com/rss/search?q=%22gifted+students%22+OR+%22high+potential+and+gifted%22+when:30d&hl=en-AU&gl=AU&ceid=AU:en' },
+  { id: 'gn-gifted', source: 'Google News', topic: 'gifted', google: true, everyHours: 6, include: /gifted|high.potential|selective school|talented/i, url: 'https://news.google.com/rss/search?q=%22gifted+students%22+OR+%22high+potential+and+gifted%22+when:30d&hl=en-AU&gl=AU&ceid=AU:en' },
 
   { id: 'kotaku', source: 'Kotaku', topic: 'games', url: 'https://kotaku.com/feed', exclude: SHOPPING },
 
   { id: 'hackaday-3dp', source: 'Hackaday', topic: 'printing', url: 'https://hackaday.com/category/3d-printer-hacks/feed/' },
 
-  { id: 'nasa', source: 'NASA', topic: 'space', url: 'https://www.nasa.gov/feed/' },
+  { id: 'nasa', source: 'NASA', topic: 'space', url: 'https://www.nasa.gov/feed/', exclude: /^APOD:/ },
   { id: 'nyt-space', source: 'NYT', topic: 'space', url: 'https://rss.nytimes.com/services/xml/rss/nyt/Space.xml' },
 
   { id: 'lines-colors', source: 'Lines and Colors', topic: 'drawing', url: 'https://linesandcolors.com/feed/' },
 
   { id: 'home-assistant', source: 'Home Assistant', topic: 'homeauto', url: 'https://www.home-assistant.io/atom.xml' },
 
-  { id: 'bobvila', source: 'Bob Vila', topic: 'homeimp', url: 'https://www.bobvila.com/feed/', exclude: SHOPPING },
+  { id: 'bobvila', source: 'Bob Vila', topic: 'homeimp', url: 'https://www.bobvila.com/feed/', exclude: PRODUCTS },
 
-  { id: 'vette-c2', source: 'CorvetteBlogger', topic: 'corvette', url: 'https://www.corvetteblogger.com/category/corvettes/c2-corvette/feed/' },
-  { id: 'vette-c3', source: 'CorvetteBlogger', topic: 'corvette', url: 'https://www.corvetteblogger.com/category/corvettes/c3-corvette/feed/' },
+  { id: 'vette-c2', source: 'CorvetteBlogger', topic: 'corvette', url: 'https://www.corvetteblogger.com/category/corvettes/c2-corvette/feed/', exclude: GIVEAWAYS },
+  { id: 'vette-c3', source: 'CorvetteBlogger', topic: 'corvette', url: 'https://www.corvetteblogger.com/category/corvettes/c3-corvette/feed/', exclude: GIVEAWAYS },
 
-  { id: 'guitarworld', source: 'Guitar World', topic: 'guitar', url: 'https://www.guitarworld.com/feeds/all', exclude: SHOPPING },
+  { id: 'guitarworld', source: 'Guitar World', topic: 'guitar', url: 'https://www.guitarworld.com/feeds.xml', exclude: SHOPPING },
 
   { id: 'blabbermouth', source: 'Blabbermouth', topic: 'metal', url: 'https://blabbermouth.net/feed' },
   { id: 'progreport', source: 'The Prog Report', topic: 'metal', url: 'https://progreport.com/feed/' },

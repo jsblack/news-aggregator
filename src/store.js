@@ -66,8 +66,10 @@ export async function fetchNextFeed(db, now, { onlyNew = false, fetcher = fetch 
     let added = 0;
     if (response.status !== 304) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const stories = parseFeed((await response.text()).slice(0, MAX_FEED_CHARS), feed, now);
-      if (!stories.length) throw new Error('No stories found in the feed');
+      const xml = (await response.text()).slice(0, MAX_FEED_CHARS);
+      const stories = parseFeed(xml, feed, now);
+      // A feed can be healthy and still have every story filtered out.
+      if (!stories.length && !/<(item|entry)[\s>]/.test(xml)) throw new Error('No stories found in the feed');
       const fresh = stories.filter((s) => s.published > now - TOPICS[s.topic].maxAgeDays * DAY);
       const result = await db
         .prepare(
@@ -80,8 +82,8 @@ export async function fetchNextFeed(db, now, { onlyNew = false, fetcher = fetch 
       added = result.meta.changes;
     }
     await db
-      .prepare('UPDATE feeds SET ok_at = ?2, fails = 0, error = NULL, etag = ?3, modified = ?4 WHERE id = ?1')
-      .bind(feed.id, now, response.headers.get('etag') ?? (response.status === 304 ? row.etag : null), response.headers.get('last-modified') ?? (response.status === 304 ? row.modified : null))
+      .prepare('UPDATE feeds SET ok_at = ?2, fails = 0, error = NULL, etag = ?3, modified = ?4, next_at = ?5 WHERE id = ?1')
+      .bind(feed.id, now, response.headers.get('etag') ?? (response.status === 304 ? row.etag : null), response.headers.get('last-modified') ?? (response.status === 304 ? row.modified : null), now + (feed.everyHours ? feed.everyHours * 60 * MINUTE : POLL_EVERY))
       .run();
     return { id: feed.id, added };
   } catch (error) {

@@ -61,8 +61,8 @@ test('Quanta maths stories go to mathematics, and Google News names the real sou
   const topics = parseFeed(rss([item('Primes', { extra: '<category><![CDATA[Mathematics]]></category>' }), item('Cells', { extra: '<category>Biology</category>' })]), quanta, NOW).map((s) => s.topic);
   assert.deepEqual(topics, ['maths', 'tech']);
   const google = FEEDS.find((f) => f.google);
-  const [story] = parseFeed(rss([item('New program - The Age', { extra: '<source url="https://x">The Age</source>' })]), google, NOW);
-  assert.equal(story.title, 'New program');
+  const [story] = parseFeed(rss([item('New gifted program - The Age', { extra: '<source url="https://x">The Age</source>' })]), google, NOW);
+  assert.equal(story.title, 'New gifted program');
   assert.equal(story.source, 'The Age');
   assert.equal(story.summary, '');
 });
@@ -146,4 +146,16 @@ test('sends the saved ETag and keeps it after a 304', async () => {
   await store.fetchNextFeed(db, NOW, { fetcher: async (url, init) => { sent = init.headers; return new Response(null, { status: 304 }); } });
   assert.equal(sent['if-none-match'], '"v1"');
   assert.equal(db.raw.prepare('SELECT etag FROM feeds WHERE etag IS NOT NULL').get().etag, '"v1"');
+});
+
+test('giveaways and off-topic search results are dropped without marking the feed as broken', async () => {
+  const vette = FEEDS.find((f) => f.id === 'vette-c2');
+  assert.deepEqual(parseFeed(rss([item('LAST CHANCE! Win Two Corvettes'), item('A 1967 convertible restored')]), vette, NOW).map((s) => s.title), ['A 1967 convertible restored']);
+  const google = FEEDS.find((f) => f.google);
+  assert.equal(parseFeed(rss([item('Local football results')]), google, NOW).length, 0);
+  const db = d1();
+  await store.prepare(db);
+  db.raw.prepare("UPDATE feeds SET next_at = -1 WHERE id = 'gn-gifted'").run();
+  assert.deepEqual(await store.fetchNextFeed(db, NOW, { fetcher: async () => new Response(rss([item('Local football results')])) }), { id: 'gn-gifted', added: 0 });
+  assert.equal(db.raw.prepare("SELECT next_at FROM feeds WHERE id = 'gn-gifted'").get().next_at, NOW + 6 * 60 * MINUTE);
 });
